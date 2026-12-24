@@ -55,9 +55,9 @@ class CoreTests(unittest.TestCase):
             for ext in ('txt','csv','xlsx','html','json','xml'):
                 f=p/('out.'+ext); export(str(f),rows,h); self.assertTrue(f.stat().st_size)
             with (p/'out.csv').open(encoding='utf-8-sig') as f: self.assertEqual(list(csv.reader(f))[1][3],'42')
-            self.assertEqual(json.loads((p/'out.json').read_text())[0][h[0]],rows[0][0])
+            self.assertEqual(json.loads((p/'out.json').read_text(encoding='utf-8'))[0][h[0]],rows[0][0])
             self.assertEqual(ET.parse(p/'out.xml').findtext('file/name'),rows[0][0])
-            self.assertIn('&amp;', (p/'out.html').read_text())
+            self.assertIn('&amp;', (p/'out.html').read_text(encoding='utf-8'))
             wb=load_workbook(p/'out.xlsx'); self.assertEqual(wb.active['A2'].data_type,'s'); self.assertEqual(wb.active['D2'].value,42); wb.close()
     def test_settings(self):
         old=settings.PATH
