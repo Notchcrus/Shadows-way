@@ -18,6 +18,8 @@ import tarfile
 import time
 import urllib.request
 from features12 import VERSION
+from external_runtime import remove_microsoft_runtime, runtime_files, validate_version
+from native_notices import collect_native_notices
 
 BASE = Path(__file__).resolve().parent
 QT_VERSION = '6.12.1'
@@ -126,10 +128,19 @@ def verify_bundle(bundle):
     needed=(bundle/f'Shadows way {VERSION}.exe',bundle/'Licenses'/'LICENSE.md',
         bundle/'Licenses'/'THIRD_PARTY_NOTICES.md',bundle/'Licenses'/'REPLACING_QT.md',
         bundle/'Licenses'/'requirements-resolved.txt',bundle/'Licenses'/'Python-LICENSE.txt',
-        bundle/'Licenses'/'LGPL-3.0.txt',bundle/'Licenses'/'GPL-3.0.txt',bundle/'BUILD_INFO.json')
+        bundle/'Licenses'/'LGPL-3.0.txt',bundle/'Licenses'/'GPL-3.0.txt',bundle/'BUILD_INFO.json',
+        bundle/'START_HERE.txt',bundle/'Licenses'/'Native'/'INDEX.json')
     if not all(p.is_file() and p.stat().st_size>0 for p in needed):
         raise FileNotFoundError('Incomplete onedir bundle (binary, notices or manifest missing).')
     qt_modules(bundle)
+    if runtime_files(bundle):raise ValueError('Microsoft Runtime DLLs must not be included in the release.')
+    record=json.loads((bundle/'BUILD_INFO.json').read_text(encoding='utf-8'))
+    validate_version(record.get('microsoft_runtime',{}).get('min_version'))
+    native=json.loads((bundle/'Licenses'/'Native'/'INDEX.json').read_text(encoding='utf-8'))
+    if not native.get('notices'):raise ValueError('Native notice index is empty.')
+    for entry in native['notices']:
+        file=bundle/'Licenses'/'Native'/entry['file']
+        if not file.is_file() or digest(file)!=entry['sha256']:raise ValueError('Native notice missing or modified: '+entry['file'])
 
 def prepare(root=BASE):
     from PySide6.QtCore import qVersion
@@ -162,10 +173,12 @@ def prepare(root=BASE):
         packages[pkg]={'version':dist.version,'license':dist.metadata.get('License-Expression') or dist.metadata.get('License',''),'notice_count':len(files)}
     freeze=subprocess.check_output([sys.executable,'-m','pip','freeze','--all'],encoding='utf-8')
     (notices/'requirements-resolved.txt').write_text(freeze,encoding='utf-8')
+    native=collect_native_notices(bundle)
+    runtime=remove_microsoft_runtime(bundle)
     # Inventory hashes of all compiled DLLs and PYDs (including non-Qt), for review.
     binary_files=[{'path':p.relative_to(bundle).as_posix(),'sha256':digest(p)} for p in sorted(bundle.rglob('*')) if p.is_file() and p.suffix.lower() in ('.dll','.pyd','.exe')]
     manifest={'version':VERSION,'python':sys.version,'qt':QT_VERSION,'packages':packages,
-        'qt_modules':modules,'binary_files':binary_files,'source_archives':[{'name':s[0],'url':s[1],'sha256':s[2]} for s in SOURCE_SPECS],
+        'qt_modules':modules,'binary_files':binary_files,'microsoft_runtime':runtime,'native_notices':native,'source_archives':[{'name':s[0],'url':s[1],'sha256':s[2]} for s in SOURCE_SPECS],
         'commit':os.getenv('GITHUB_SHA','local'),'notice':'Inventory for review; not a legal compliance certification.'}
     (bundle/'BUILD_INFO.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')
     (sources/'SOURCE_SHA256SUMS.txt').write_text(''.join(f'{s[2]}  {s[0]}\n' for s in SOURCE_SPECS),encoding='ascii',newline='\n')

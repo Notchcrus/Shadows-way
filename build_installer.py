@@ -7,11 +7,12 @@ def main():
     if sys.platform!='win32':raise SystemExit('Build the installer on Windows.')
     from prepare_distribution import verify_bundle
     verify_bundle(BASE/'dist'/f'Shadows way {VERSION}')
-    candidates=[os.environ.get('ISCC_PATH'),shutil.which('ISCC.exe')]
+    candidates=[os.environ.get('ISCC_PATH')]
     for root in (os.environ.get('ProgramFiles(x86)'),os.environ.get('ProgramFiles'),os.environ.get('LOCALAPPDATA')):
         if root:
             for folder in ('Inno Setup 6','Inno Setup 7','Programs/Inno Setup 6','Programs/Inno Setup 7'):
                 candidates.append(str(Path(root)/folder/'ISCC.exe'))
+    candidates.append(shutil.which('ISCC.exe'))
     compiler=next((Path(p) for p in candidates if p and Path(p).is_file()),None)
     if compiler is None:raise SystemExit('Install Inno Setup 6.3+ from https://jrsoftware.org/isdl.php or set ISCC_PATH to ISCC.exe.')
     from prepare_distribution import digest
@@ -29,7 +30,10 @@ def main():
     except (OSError,subprocess.SubprocessError):pass
     record['installer_compiler']={'version':version,'sha256':digest(compiler),'license_file_copied':bool(license_file)}
     info.write_text(json.dumps(record,ensure_ascii=False,indent=2),encoding='utf-8')
-    subprocess.run([str(compiler),f'/DAppVersion={VERSION}',str(BASE/'installer.iss')],cwd=BASE,check=True)
+    from external_runtime import validate_version
+    minimum=validate_version(record['microsoft_runtime']['min_version'])
+    defines=[f'/DRequiredVC{k}={v}' for k,v in zip(('Major','Minor','Build','Revision'),minimum)]
+    subprocess.run([str(compiler),f'/DAppVersion={VERSION}',*defines,str(BASE/'installer.iss')],cwd=BASE,check=True)
     output=BASE/'release'/f'Shadows_way_{VERSION}_Setup.exe'
     if not output.is_file():raise SystemExit('Installer output not found.')
     print('Installer:',output)

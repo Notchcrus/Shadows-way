@@ -11,7 +11,9 @@ from unittest.mock import patch
 import settings
 from features12 import OFFICIAL_REPOSITORY, VERSION, check_release
 from stage_release import stage, verify_tag
-from prepare_distribution import collect_source_notices, download_source, qt_modules
+from prepare_distribution import collect_source_notices, download_source, qt_modules, verify_bundle
+from external_runtime import remove_microsoft_runtime, runtime_files
+from native_notices import NoticeHTML, parse_openssl_version
 
 class ReleasePackageTests(unittest.TestCase):
     def test_official_repository_migrates(self):
@@ -42,7 +44,11 @@ class ReleasePackageTests(unittest.TestCase):
         (bundle/'Licenses').mkdir()
         for name in ('LICENSE.md','THIRD_PARTY_NOTICES.md','REPLACING_QT.md','requirements-resolved.txt','Python-LICENSE.txt','LGPL-3.0.txt','GPL-3.0.txt'):
             (bundle/'Licenses'/name).write_text('test notice',encoding='utf-8')
-        (bundle/'BUILD_INFO.json').write_text('{}',encoding='utf-8')
+        (bundle/'START_HERE.txt').write_text('test',encoding='utf-8')
+        native=bundle/'Licenses'/'Native'; native.mkdir()
+        (native/'test.txt').write_bytes(b'notice')
+        (native/'INDEX.json').write_text(json.dumps({'notices':[{'file':'test.txt','sha256':hashlib.sha256(b'notice').hexdigest()}]}),encoding='utf-8')
+        (bundle/'BUILD_INFO.json').write_text(json.dumps({'microsoft_runtime':{'min_version':[14,40,0,0]}}),encoding='utf-8')
         return bundle
 
     def test_stage_and_checksums(self):
@@ -93,6 +99,48 @@ class ReleasePackageTests(unittest.TestCase):
             (root/'source.tar.xz').write_bytes(contents)
             spec=('source.tar.xz','https://example.invalid/source',hashlib.sha256(contents).hexdigest(),len(contents))
             self.assertEqual(download_source(spec,root),root/'source.tar.xz')
+
+    def test_external_runtime(self):
+        with tempfile.TemporaryDirectory() as d:
+            bundle=self.make_bundle(Path(d)); internal=bundle/'_internal'
+            (internal/'VCRUNTIME140.dll').write_bytes(b'older')
+            (internal/'PySide6'/'msvcp140_2.DLL').write_bytes(b'newer')
+            (internal/'api-ms-win-crt-heap-l1-1-0.dll').write_bytes(b'ucrt')
+            (internal/'ucrtbase.dll').write_bytes(b'ucrt')
+            (internal/'libcrypto-3.dll').write_bytes(b'openssl')
+            with self.assertRaises(ValueError):verify_bundle(bundle)
+            result=remove_microsoft_runtime(bundle,lambda p:(14,42,1,0) if p.name.lower().startswith('msvcp') else (14,40,9,0))
+            self.assertEqual(result['min_version'],[14,42,1,0])
+            self.assertEqual(len(result['removed']),4)
+            self.assertFalse(runtime_files(bundle))
+            self.assertTrue((internal/'libcrypto-3.dll').is_file())
+            self.assertTrue((internal/'PySide6'/'Qt6Core.dll').is_file())
+            self.assertIn('14.42.1.0',(bundle/'START_HERE.txt').read_text(encoding='utf-8-sig'))
+            verify_bundle(bundle)
+            with self.assertRaises(ValueError):remove_microsoft_runtime(bundle)
+
+    def test_runtime_failure_does_not_remove_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            bundle=self.make_bundle(Path(d))
+            p=bundle/'_internal'/'vcruntime140.dll';p.write_bytes(b'test')
+            with self.assertRaises(ValueError):remove_microsoft_runtime(bundle,lambda _: (0,0,0,0))
+            self.assertTrue(p.is_file())
+
+    def test_native_notice_integrity(self):
+        with tempfile.TemporaryDirectory() as d:
+            bundle=self.make_bundle(Path(d))
+            verify_bundle(bundle)
+            (bundle/'Licenses'/'Native'/'test.txt').write_bytes(b'changed')
+            with self.assertRaises(ValueError):verify_bundle(bundle)
+
+    def test_notice_parser(self):
+        parser=NoticeHTML()
+        parser.feed('<head>ignore</head><p>Copyright A &amp; B</p><pre>License\ntext</pre><script>ignore</script>')
+        self.assertIn('Copyright A & B',parser.result())
+        self.assertIn('License\ntext',parser.result())
+        self.assertNotIn('ignore',parser.result())
+        self.assertEqual(parse_openssl_version('OpenSSL 3.4.1 11 Feb 2025'),'3.4.1')
+        with self.assertRaises(ValueError):parse_openssl_version('unknown')
 
     def test_icon_sizes(self):
         path = Path(__file__).resolve().parents[1]/'assets/logo.ico'
