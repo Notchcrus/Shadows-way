@@ -214,5 +214,6 @@
   "update_available": "新バージョンがあります: {version}",
   "open_release": "ブラウザーでリリースページを開きますか？",
   "up_to_date": "バージョン {version} は最新です。",
-  "update_error": "更新の確認に失敗しました: {detail}"
+  "update_error": "更新の確認に失敗しました: {detail}",
+  "third_party_notice": "LGPLv3 に基づく Qt for Python（PySide6、Shiboken6）と Qt を使用しています。ライセンス文書と手順は EXE と同じ場所の Licenses フォルダーにあります。"
 }

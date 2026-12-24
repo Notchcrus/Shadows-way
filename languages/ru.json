@@ -214,5 +214,6 @@
   "update_available": "Доступна новая версия: {version}",
   "open_release": "Открыть страницу релиза в браузере?",
   "up_to_date": "Версия {version} актуальна.",
-  "update_error": "Не удалось проверить обновления: {detail}"
+  "update_error": "Не удалось проверить обновления: {detail}",
+  "third_party_notice": "Использует Qt for Python (PySide6, Shiboken6) и Qt по LGPLv3. Тексты лицензий и инструкции находятся в папке Licenses рядом с EXE."
 }

@@ -214,5 +214,6 @@
   "update_available": "नया संस्करण उपलब्ध: {version}",
   "open_release": "ब्राउज़र में रिलीज़ पेज खोलें?",
   "up_to_date": "संस्करण {version} नवीनतम है।",
-  "update_error": "अपडेट जाँच विफल: {detail}"
+  "update_error": "अपडेट जाँच विफल: {detail}",
+  "third_party_notice": "LGPLv3 के अंतर्गत Qt for Python (PySide6, Shiboken6) और Qt का उपयोग करता है। लाइसेंस और निर्देश EXE के पास Licenses फ़ोल्डर में हैं।"
 }

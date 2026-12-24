@@ -214,5 +214,6 @@
   "update_available": "新版本可用：{version}",
   "open_release": "在浏览器中打开发布页面？",
   "up_to_date": "版本 {version} 已是最新。",
-  "update_error": "检查更新失败：{detail}"
+  "update_error": "检查更新失败：{detail}",
+  "third_party_notice": "使用 LGPLv3 许可下的 Qt for Python（PySide6、Shiboken6）和 Qt。许可文本及说明位于 EXE 旁的 Licenses 文件夹中。"
 }

@@ -17,6 +17,7 @@ with tempfile.TemporaryDirectory() as temp:
     def inspect_about():
         box=app.activeModalWidget()
         assert isinstance(box,QtWidgets.QMessageBox) and not box.iconPixmap().isNull()
+        assert 'LGPLv3' in box.text()
         box.buttons()[0].click()
     QtCore.QTimer.singleShot(100,inspect_about); w.about()
     w.path.setText(str(root)); w.start()

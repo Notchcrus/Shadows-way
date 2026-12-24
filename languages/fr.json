@@ -214,5 +214,6 @@
   "update_available": "Nouvelle version disponible : {version}",
   "open_release": "Ouvrir la page de version dans le navigateur ?",
   "up_to_date": "La version {version} est à jour.",
-  "update_error": "Vérification échouée : {detail}"
+  "update_error": "Vérification échouée : {detail}",
+  "third_party_notice": "Utilise Qt for Python (PySide6, Shiboken6) et Qt sous LGPLv3. Les licences et instructions se trouvent dans le dossier Licenses à côté de l’exécutable."
 }

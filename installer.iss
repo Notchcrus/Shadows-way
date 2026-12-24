@@ -35,7 +35,10 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 [Files]
-Source: "dist\Shadows way {#AppVersion}.exe"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
+Source: "dist\Shadows way {#AppVersion}\Shadows way {#AppVersion}.exe"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
+Source: "dist\Shadows way {#AppVersion}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\Shadows way {#AppVersion}\Licenses\*"; DestDir: "{app}\Licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\Shadows way {#AppVersion}\BUILD_INFO.json"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\Shadows way"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\Shadows way"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon

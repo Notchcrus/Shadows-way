@@ -1,4 +1,4 @@
-"""Build the one-file Windows executable from the project root."""
+"""Build the one-folder Windows application from the project root."""
 import sys,struct
 from pathlib import Path
 from features12 import VERSION
@@ -8,7 +8,7 @@ BASE=Path(__file__).resolve().parent
 if sys.platform!='win32' or struct.calcsize('P')!=8:
     raise SystemExit('Run the EXE build on Windows 10/11 x64.')
 translations=Path(QLibraryInfo.path(QLibraryInfo.TranslationsPath))
-args=['--noconfirm','--clean','--onefile','--windowed','--name','Shadows way '+VERSION,
+args=['--noconfirm','--clean','--onedir','--noupx','--contents-directory','_internal','--windowed','--name','Shadows way '+VERSION,
       '--icon',str(BASE/'assets/logo.ico'),'--add-data',str(BASE/'assets')+';assets',
       '--add-data',str(BASE/'languages')+';languages']
 for lang in ('ru','uk','fr','de','zh_CN','hi','es','ja'):

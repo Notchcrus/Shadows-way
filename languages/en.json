@@ -214,5 +214,6 @@
   "update_available": "New version available: {version}",
   "open_release": "Open the release page in your browser?",
   "up_to_date": "Version {version} is up to date.",
-  "update_error": "Update check failed: {detail}"
+  "update_error": "Update check failed: {detail}",
+  "third_party_notice": "Uses Qt for Python (PySide6, Shiboken6) and Qt under LGPLv3. License texts and instructions are in the Licenses folder next to the EXE."
 }

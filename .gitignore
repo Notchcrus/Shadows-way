@@ -25,3 +25,6 @@ rename_undo*.json
 .vscode/
 Thumbs.db
 .DS_Store
+
+.venv-release/
+release-sources/

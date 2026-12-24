@@ -665,7 +665,7 @@ class Window(QMainWindow,ToolsMixin):
         self.restore_window()
     def restore_window(self): self.showNormal(); self.raise_(); self.activateWindow()
     def quick_action(self): self.restore_window(); self.start()
-    def about(self): self.message('about','Shadows way '+VERSION+'\n\n'+self.t('about_text')+'\n\n© Shadows Captains')
+    def about(self): self.message('about','Shadows way '+VERSION+'\n\n'+self.t('about_text')+'\n\n© Shadows Captains\n\n'+self.t('third_party_notice'))
     def closeEvent(self,e):
         self.capture(); self.save()
         if self.cfg['tray'] and QSystemTrayIcon.isSystemTrayAvailable(): e.ignore(); self.hide()
