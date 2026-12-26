@@ -1,5 +1,6 @@
 """Use the official system-installed x64 Visual C++ v14 runtime, not app-local DLLs."""
 import hashlib
+from features12 import VERSION
 import re
 from pathlib import Path
 
@@ -52,7 +53,7 @@ def remove_microsoft_runtime(bundle, version_reader=read_pe_version):
     minimum = max(versions)
     version_text = '.'.join(map(str, minimum))
     (bundle/'START_HERE.txt').write_text(
-        f'Shadows way 1.2 — Windows 10/11 x64\n\n'
+        f'Shadows way {VERSION} — Windows 10/11 x64\n\n'
         f'Extract the entire Portable ZIP into a NEW folder. Keep the EXE, _internal and Licenses together.\n'
         f'Python is not required. Microsoft Visual C++ Redistributable x64 v{version_text} or newer is required.\n'
         f'If the app cannot start, install the official x64 runtime and retry:\n{DOWNLOAD_PAGE}\n{DOWNLOAD_X64}\n\n'

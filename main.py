@@ -25,8 +25,10 @@ class Model(QAbstractTableModel):
     def rowCount(self,p=QModelIndex()): return 0 if p.isValid() else len(self.rows)
     def columnCount(self,p=QModelIndex()): return len(COLUMN_KEYS)
     def data(self,i,role=Qt.DisplayRole):
-        if i.isValid() and role in (Qt.DisplayRole,Qt.UserRole):
+        if i.isValid() and role in (Qt.DisplayRole,Qt.UserRole,Qt.ToolTipRole):
             row=self.rows[i.row()]; value=row[i.column()] if i.column()<5 else extra_value(row,i.column(),self.root)
+            if role==Qt.ToolTipRole:
+                return str(value) if i.column() in (0,1,6) else None
             if i.column()==3 and role==Qt.DisplayRole:
                 return display_size(value,self.size_unit,self.tr.language)
             return value
@@ -120,7 +122,7 @@ class Window(QMainWindow,ToolsMixin):
         self.update_timer=QTimer(self);self.update_timer.timeout.connect(self.poll_update);self.update_timer.start(250)
         self.column_timer=QTimer(self);self.column_timer.setSingleShot(True);self.column_timer.timeout.connect(self.save)
         self.theme_timer=QTimer(self); self.theme_timer.timeout.connect(self.apply_theme); self.theme_timer.start(2000)
-        self._applied_dark=None; self.apply_appearance()
+        self._theme_state=None; self.apply_appearance()
         try: self.configure_hotkeys(self.cfg['hotkeys'])
         except HotkeyError as e: QTimer.singleShot(0,lambda key=e.key,kind=e.kind:self.message('error',self.t(kind,key=key)))
         QApplication.instance().aboutToQuit.connect(self.cleanup)
@@ -183,6 +185,11 @@ class Window(QMainWindow,ToolsMixin):
         self.progress=QProgressBar(); self.progress.setTextVisible(False); bar.addWidget(self.progress,1)
         self.status=QLabel(); outer.addWidget(self.status)
         self.table=QTableView(); self.table.setModel(self.proxy); self.table.setSortingEnabled(True)
+        # A wrapped path can collapse to its first segment in a single-height row.
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.ElideMiddle)
+        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setAlternatingRowColors(True); self.apply_columns();self.table.sortByColumn(self.session.sort_column,self.session.sort_order);self.restore_selection(self.session.selection_paths)
         self.table.doubleClicked.connect(self.open_item); outer.addWidget(self.table,1)
@@ -241,19 +248,23 @@ class Window(QMainWindow,ToolsMixin):
     def apply_columns(self):
         data=clean_columns(self.cfg['columns']);self.cfg['columns']=data
         header=self.table.horizontalHeader();header.setSectionsMovable(True)
-        header.blockSignals(True)
+        # Keep Qt's geometry signals live. Only suppress our settings callbacks.
+        self._applying_columns=True
         try:
             for visual,logical in enumerate(data['order']):
                 current=header.visualIndex(logical)
                 if current!=visual:header.moveSection(current,visual)
             for i in range(len(COLUMN_KEYS)):
                 self.table.setColumnHidden(i,False);self.table.setColumnWidth(i,data['widths'][i]);self.table.setColumnHidden(i,i in data['hidden'])
-        finally:header.blockSignals(False)
+        finally:
+            self._applying_columns=False
+        self.table.doItemsLayout()
+        self.table.viewport().update()
         # The header is newly created on every UI rebuild.
         if not getattr(header,'_sw_connected',False):
             header.sectionMoved.connect(self.columns_changed);header.sectionResized.connect(self.columns_changed);header._sw_connected=True
     def columns_changed(self,*_):
-        if self._building:return
+        if self._building or self._applying_columns:return
         header=self.table.horizontalHeader();old=self.cfg['columns']['widths']
         self.cfg['columns']=clean_columns({'order':[header.logicalIndex(i) for i in range(len(COLUMN_KEYS))],
             'hidden':[i for i in range(len(COLUMN_KEYS)) if self.table.isColumnHidden(i)],
@@ -574,7 +585,7 @@ class Window(QMainWindow,ToolsMixin):
         t=self.t; self.capture(); pending=copy.deepcopy(self.cfg)
         d=QDialog(self); d.setWindowTitle(t('settings')); d.resize(550,420); v=QVBoxLayout(d); tabs=QTabWidget(); v.addWidget(tabs)
         a=QWidget(); av=QFormLayout(a); tabs.addTab(a,t('appearance'))
-        theme=combo([t(k) for k in ('system','light','dark')],['system','light','dark'].index(pending['theme'])); av.addRow(t('theme'),theme)
+        theme=combo([t(k) for k in ('system','light','dark')],['system','light','dark'].index(pending['theme'])); theme.setObjectName('themeCombo'); av.addRow(t('theme'),theme)
         lang=combo(list(LANGUAGES.values()),list(LANGUAGES).index(pending['language'])); av.addRow(t('language'),lang)
         size_unit=combo([t('unit_'+k) for k in SIZE_UNITS],SIZE_UNITS.index(pending['size_unit'])); size_unit.setObjectName('sizeUnitCombo'); av.addRow(t('size_unit'),size_unit)
         size_hint=QLabel(t('size_unit_hint')); size_hint.setWordWrap(True); av.addRow(size_hint)
@@ -644,14 +655,38 @@ class Window(QMainWindow,ToolsMixin):
         return QApplication.instance().style().standardPalette().color(QPalette.Window).lightness()<128
     def apply_theme(self):
         mode=self.cfg['theme']; dark=mode=='dark' or (mode=='system' and self.system_dark())
-        if dark==self._applied_dark:return
-        self._applied_dark=dark; app=QApplication.instance(); p=app.style().standardPalette()
-        if dark:
-            for role,color in [(QPalette.Window,'#202124'),(QPalette.WindowText,'#eeeeee'),(QPalette.Base,'#292b30'),(QPalette.AlternateBase,'#34363c'),(QPalette.Text,'#eeeeee'),(QPalette.Button,'#34363c'),(QPalette.ButtonText,'#eeeeee'),(QPalette.Highlight,'#4169a1'),(QPalette.HighlightedText,'#ffffff'),(QPalette.ToolTipBase,'#353535'),(QPalette.ToolTipText,'#ffffff')]:p.setColor(role,QColor(color))
-            p.setColor(QPalette.Disabled,QPalette.Text,QColor('#939393')); p.setColor(QPalette.Disabled,QPalette.ButtonText,QColor('#939393'))
+        app=QApplication.instance()
+        # A system palette change can reset colors even when the preference is fixed.
+        if (mode,dark,app.palette().cacheKey())==self._theme_state:return
+        p=app.style().standardPalette()
+        colors = {
+            QPalette.Window: ('#f5f6f8','#202124'),
+            QPalette.WindowText: ('#202124','#eeeeee'),
+            QPalette.Base: ('#ffffff','#292b30'),
+            QPalette.AlternateBase: ('#edf1f6','#34363c'),
+            QPalette.Text: ('#202124','#eeeeee'),
+            QPalette.Button: ('#f0f2f5','#34363c'),
+            QPalette.ButtonText: ('#202124','#eeeeee'),
+            QPalette.Highlight: ('#2463a9','#4169a1'),
+            QPalette.HighlightedText: ('#ffffff','#ffffff'),
+            QPalette.ToolTipBase: ('#fffbea','#353535'),
+            QPalette.ToolTipText: ('#202124','#ffffff'),
+            QPalette.PlaceholderText: ('#646b74','#adb2ba'),
+            QPalette.Link: ('#155ba4','#91c4ff'),
+            QPalette.Light: ('#ffffff','#555962'),
+            QPalette.Midlight: ('#e4e7ec','#454851'),
+            QPalette.Mid: ('#b8bec7','#41444c'),
+            QPalette.Dark: ('#898e96','#191b20'),
+            QPalette.Shadow: ('#51565e','#101114'),
+        }
+        for role,pair in colors.items():
+            p.setColor(role,QColor(pair[int(dark)]))
+        for role in (QPalette.Text,QPalette.WindowText,QPalette.ButtonText):
+            p.setColor(QPalette.Disabled,role,QColor('#939393' if dark else '#777c84'))
         app.setPalette(p)
+        self._theme_state=(mode,dark,app.palette().cacheKey())
     def apply_appearance(self):
-        self._applied_dark=None; self.apply_theme(); self.setWindowFlag(Qt.WindowStaysOnTopHint,self.cfg['top']); self.update_mini(); self.show()
+        self._theme_state=None; self.apply_theme(); self.setWindowFlag(Qt.WindowStaysOnTopHint,self.cfg['top']); self.update_mini(); self.show()
     def update_mini(self):
         mini=self.cfg['mini']; self.details.setVisible(not mini); self.search_bar.setVisible(True);self.columns_btn.setVisible(not mini);self.tools_btn.setVisible(not mini); self.table.setVisible(not mini); self.mini_hint.setVisible(mini); self.exportbtn.setVisible(not mini)
         if mini: self.table.clearSelection(); self.resize(760,210)

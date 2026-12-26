@@ -5,7 +5,7 @@ from urllib.parse import urlsplit, quote
 from pathlib import Path
 import os
 
-VERSION = '1.2'
+VERSION = '1.2.1'
 OFFICIAL_REPOSITORY = 'Notchcrus/Shadows-way'  # Official public release source.
 COLUMN_KEYS = ('name','path','created','size','modified','extension_col','relative_col')
 DEFAULT_COLUMNS = {'order':list(range(7)), 'hidden':[5,6], 'widths':[215,335,180,155,180,110,300]}

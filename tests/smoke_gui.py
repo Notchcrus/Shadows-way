@@ -1,6 +1,6 @@
 import os,sys,tempfile,time,types
 os.environ['QT_QPA_PLATFORM']='offscreen'
-from PySide6 import QtCore, QtWidgets, QtTest
+from PySide6 import QtCore, QtWidgets, QtTest, QtGui
 sys.path.insert(0,str(__import__("pathlib").Path(__file__).resolve().parents[1]))
 import settings
 from main import Window, Translator
@@ -24,6 +24,41 @@ with tempfile.TemporaryDirectory() as temp:
     end=time.monotonic()+5
     while w.active and time.monotonic()<end: app.processEvents(); time.sleep(.015)
     assert len(w.model.rows)==2
+    # 1.2.1: changing visible columns must not require a new scan.
+    from copy import deepcopy
+    saved_columns=deepcopy(w.cfg['columns'])
+    w.cfg['columns']={'order':list(range(7)), 'hidden':[5,6], 'widths':[70]*5+[1700,1700]}
+    w.apply_columns(); app.processEvents()
+    assert w.table.horizontalScrollBar().maximum()==0
+    w.cfg['columns']['hidden']=[]
+    w.apply_columns(); app.processEvents()
+    bar=w.table.horizontalScrollBar()
+    assert bar.isVisible() and bar.maximum()>0
+    bar.setValue(bar.maximum()); app.processEvents()
+    assert w.table.columnViewportPosition(6)<w.table.viewport().width()
+    w.cfg['columns']=saved_columns; w.apply_columns(); app.processEvents()
+    assert not w.table.wordWrap() and w.table.textElideMode()==QtCore.Qt.ElideMiddle
+    w.table.setColumnWidth(1,160); app.processEvents()
+    assert w.proxy.index(0,1).data(QtCore.Qt.ToolTipRole)==w.rows_in_order()[0][1]
+    assert w.table.columnWidth(1)==160
+    w.cfg['columns']=deepcopy(settings.fresh()['columns']); w.apply_columns()
+    # Exercise actual preference saving against an opposite system preference.
+    def choose_theme(index):
+        dialog=app.activeModalWidget()
+        dialog.findChild(QtWidgets.QComboBox,'themeCombo').setCurrentIndex(index)
+        next(b for b in dialog.findChildren(QtWidgets.QPushButton) if b.text()==w.t('save')).click()
+    for choice,system,expected in [(1,True,False),(2,False,True),(0,True,True)]:
+        w.system_dark=lambda:system
+        QtCore.QTimer.singleShot(50,lambda:choose_theme(choice))
+        w.preferences(); app.processEvents()
+        assert settings.load()['theme']==['system','light','dark'][choice]
+        assert (w.table.palette().color(QtGui.QPalette.Base).lightness()<128)==expected
+        assert len(w.model.rows)==2
+    w.system_dark=lambda:False
+    w.apply_theme()
+    assert w.table.palette().color(QtGui.QPalette.Base).lightness()>128
+    del w.system_dark
+    w.apply_theme()
     # Change the real settings dialog and verify existing results, numeric sorting, and persistence.
     old_rows=list(w.model.rows)
     def change_unit(index,save=True):
