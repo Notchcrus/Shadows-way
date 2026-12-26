@@ -11,6 +11,7 @@ from hotkeys import parse, validate, Registry, HotkeyError
 class CoreTests(unittest.TestCase):
     def test_localization(self):
         base=Translator('ru').messages
+        self.assertIn('Ctrl+F',Translator('en')('hotkey_conflict',key='Ctrl+F'))
         for lang in LANGUAGES:
             other=Translator(lang).messages
             self.assertEqual(set(base),set(other))

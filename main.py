@@ -2,7 +2,7 @@
 import sys, os, threading, queue, copy, ctypes, argparse, time
 from datetime import datetime
 from pathlib import Path
-from PySide6.QtCore import (Qt, QTimer, QAbstractTableModel, QModelIndex,
+from PySide6.QtCore import (Qt, QTimer, QAbstractTableModel, QModelIndex, QStandardPaths,
     QSortFilterProxyModel, QUrl, QAbstractNativeEventFilter, QTranslator, QLibraryInfo)
 from PySide6.QtGui import QIcon, QDesktopServices, QPalette, QColor, QShortcut, QKeySequence
 from PySide6.QtWidgets import *
@@ -11,6 +11,7 @@ from file_tools import COPY_KEYS, validate_filters, matches, copy_values, ToolEr
 from tools_ui import ToolsMixin
 from features12 import VERSION,OFFICIAL_REPOSITORY,COLUMN_KEYS,DEFAULT_COLUMNS,TAB_KEYS,clean_columns,extra_value,search_row,normalize_repo,check_release
 from undo12 import load_undo,execute_undo
+from updater import download_release
 from tools_ui import results_table
 from windows_integration import set_context_menu
 from size_display import SIZE_UNITS, display_size
@@ -110,6 +111,7 @@ class Window(QMainWindow,ToolsMixin):
         self.setWindowTitle('Shadows way '+VERSION); self.setWindowIcon(QIcon(str(BASE/'assets/logo.ico'))); QApplication.instance().setWindowIcon(self.windowIcon())
         self.resize(1120,680); self.full_size=self.size()
         self.local_shortcuts=[];self.update_queue=queue.Queue();self.update_busy=False
+        self.update_check_parent=None; self.update_check_button=None; self.update_check_repo=None; self.update_manual_requested=False
         self.registry=Registry(); self.actions={'show_window':self.restore_window,'quick_action':self.quick_action,'pause_action':self.toggle}
         self.native=NativeHotkeys(self); QApplication.instance().installNativeEventFilter(self.native)
         self.qt_translator=QTranslator(self)
@@ -319,33 +321,105 @@ class Window(QMainWindow,ToolsMixin):
                 self._tool_error(e,d)
                 if isinstance(e,ToolError) and e.key=='rename_rollback':self.invalidate_results();d.reject()
         bar=QHBoxLayout();v.addLayout(bar);button(bar,t('undo_rename'),commit);button(bar,t('cancel'),d.reject);d.exec()
-    def check_updates(self,automatic=False):
-        repo=self.cfg['update_repo']
+    def check_updates(self,automatic=False,parent=None,repo=None,check_button=None):
+        repo=self.cfg['update_repo'] if repo is None else repo
         if not repo:
-            if not automatic:self.message('updates',self.t('repo_missing'))
+            if not automatic:self.message('updates',self.t('repo_missing'),parent=parent)
             return
         if self.update_busy:
-            if not automatic:self.message('updates',self.t('checking_updates'))
+            if parent is not None and check_button is not None and repo==self.update_check_repo:
+                # A startup check can be shown in Settings when the user requests it.
+                self.update_check_parent=parent;self.update_check_button=check_button;self.update_manual_requested=True
+                check_button.setEnabled(False);check_button.setText(self.t('checking_updates'))
+                return
+            if not automatic:self.message('updates',self.t('checking_updates'),parent=parent)
             return
         self.update_busy=True
+        self.update_check_parent=parent; self.update_check_button=check_button;self.update_check_repo=repo;self.update_manual_requested=not automatic
+        if check_button is not None:
+            check_button.setEnabled(False); check_button.setText(self.t('checking_updates'))
         if not automatic:self.status.setText(self.t('checking_updates'))
         def work():
             try:self.update_queue.put((repo,automatic,check_release(repo),None))
             except Exception as e:self.update_queue.put((repo,automatic,None,str(e)))
         threading.Thread(target=work,daemon=True).start()
     def poll_update(self):
-        if QApplication.activeModalWidget():return
+        parent=self.update_check_parent
+        modal=QApplication.activeModalWidget()
+        if modal is not None and modal is not parent:return
         try:repo,automatic,result,error=self.update_queue.get_nowait()
         except queue.Empty:return
         self.update_busy=False
-        if repo!=self.cfg['update_repo']:return
+        check_button=self.update_check_button
+        automatic=automatic and not self.update_manual_requested
+        self.update_check_parent=None;self.update_check_button=None;self.update_check_repo=None;self.update_manual_requested=False
+        if check_button is not None:
+            check_button.setEnabled(True);check_button.setText(self.t('check_updates'))
+        if parent is not None and not parent.isVisible():parent=None
+        if parent is None and repo!=self.cfg['update_repo']:return
         if error:
-            if not automatic:self.message('updates',self.t('update_error',detail=error))
+            if not automatic:self.message('updates',self.t('update_error',detail=error),parent=parent)
         elif result['newer']:
-            text=self.t('update_available',version=result['tag'])+'\n\n'+result['notes']+'\n\n'+self.t('open_release')
-            if self.message('updates',text,True):QDesktopServices.openUrl(QUrl(result['url']))
-        elif not automatic:self.message('updates',self.t('up_to_date',version=VERSION))
+            box=QMessageBox(parent or self); box.setWindowTitle(self.t('updates')); box.setIcon(QMessageBox.Information)
+            box.setTextFormat(Qt.PlainText)
+            box.setText(self.t('update_available',version=result['tag']))
+            box.setInformativeText(result['notes'] or self.t('update_download_hint'))
+            update=box.addButton(self.t('download_update'),QMessageBox.AcceptRole)
+            box.setDefaultButton(box.addButton(self.t('cancel'),QMessageBox.RejectRole))
+            box.exec()
+            if box.clickedButton() is update:self.start_update_download(result,parent)
+        elif not automatic:self.message('updates',self.t('up_to_date',version=VERSION),parent=parent)
         self.update_status()
+
+    def start_update_download(self,result,parent=None):
+        if self.update_busy:return
+        self.update_busy=True
+        installed=getattr(sys,'frozen',False) and Path(sys.executable).name.casefold()=='shadows way.exe'
+        destination=QStandardPaths.writableLocation(QStandardPaths.DownloadLocation) or str(Path.home()/'Downloads')
+        cancel=threading.Event(); events=queue.Queue()
+        dialog=QProgressDialog(self.t('downloading_update'),self.t('cancel'),0,100,parent or self)
+        dialog.setWindowTitle(self.t('updates')); dialog.setWindowModality(Qt.WindowModal)
+        dialog.setAutoClose(False); dialog.setAutoReset(False); dialog.setMinimumDuration(0)
+        dialog.canceled.connect(cancel.set)
+        timer=QTimer(self); timer.setInterval(100)
+
+        def progress(received,total):
+            events.put(('progress',received*100//total))
+
+        def worker():
+            try:events.put(('done',download_release(result,not installed,destination,progress,cancel)))
+            except Exception as exc:events.put(('error',str(exc)))
+
+        def poll():
+            while True:
+                try:kind,value=events.get_nowait()
+                except queue.Empty:return
+                if kind=='progress':
+                    if not cancel.is_set():dialog.setValue(value)
+                    continue
+                timer.stop(); timer.deleteLater(); dialog.hide(); dialog.deleteLater()
+                self.update_busy=False
+                if cancel.is_set():return
+                target=parent if parent is not None and parent.isVisible() else None
+                if kind=='error':self.message('updates',self.t('update_error',detail=value),parent=target);return
+                self.update_download_ready(value,target)
+                return
+
+        timer.timeout.connect(poll); dialog.setValue(0); dialog.show(); timer.start()
+        threading.Thread(target=worker,daemon=True).start()
+
+    def update_download_ready(self,path,parent=None):
+        box=QMessageBox(parent or self); box.setWindowTitle(self.t('updates')); box.setIcon(QMessageBox.Information)
+        box.setTextFormat(Qt.PlainText); box.setText(self.t('update_downloaded',path=str(path)))
+        folder=box.addButton(self.t('open_download_folder'),QMessageBox.ActionRole)
+        install=box.addButton(self.t('install_update'),QMessageBox.AcceptRole) if path.suffix.lower()=='.exe' else None
+        box.setDefaultButton(box.addButton(self.t('close'),QMessageBox.RejectRole)); box.exec()
+        if box.clickedButton() is folder:QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+        elif install is not None and box.clickedButton() is install:
+            if self.message('updates',self.t('install_update_confirm'),True,parent):
+                try:os.startfile(str(path))
+                except OSError as exc:self.message('updates',self.t('update_error',detail=str(exc)),parent=parent)
+                else:self.quit()
 
     def message(self,key,text,confirm=False,parent=None):
         box=QMessageBox(parent or self); box.setWindowTitle(self.t(key)); box.setText(str(text)); box.setTextFormat(Qt.PlainText)
@@ -603,6 +677,12 @@ class Window(QMainWindow,ToolsMixin):
         repo=line(pending['update_repo'],'https://github.com/'+OFFICIAL_REPOSITORY);repo.setObjectName('updateRepo');uv.addRow(t('repo_address'),repo)
         update_auto=QCheckBox(t('check_at_start'));update_auto.setChecked(pending['update_auto']);uv.addRow(update_auto)
         update_hint=QLabel(t('update_hint'));update_hint.setWordWrap(True);uv.addRow(update_hint)
+        check_now=QPushButton(t('check_updates'));check_now.setObjectName('checkUpdatesButton');uv.addRow(check_now)
+        def check_from_settings():
+            try:requested_repo=normalize_repo(repo.text()) or OFFICIAL_REPOSITORY
+            except (ValueError,AttributeError):self.message('error',t('repo_invalid'),parent=d);return
+            self.check_updates(parent=d,repo=requested_repo,check_button=check_now)
+        check_now.clicked.connect(check_from_settings)
         reset_triggered=False
         def reset():
             nonlocal pending,reset_triggered

@@ -33,6 +33,33 @@ class FileToolsTests(unittest.TestCase):
             rows=list(scan(a));groups=find_duplicates(rows); self.assertEqual(sorted(map(len,groups)),[3])
             self.assertEqual(sorted(map(len,find_duplicates(rows,'name'))),[2])
             stop=threading.Event();stop.set();self.assertEqual(find_duplicates(rows,stop=stop),[])
+    def test_duplicate_progress_and_partial_results(self):
+        rows=[(name,name,'',10 if name!='unique' else 99,'') for name in ('a','b','c','d','unique')]
+        hashes={'a':'same','b':'same','c':'other','d':'same'}
+        events=[]
+        def progress(phase,checked,total,found):events.append((phase,checked,total,list(found)))
+        with patch('file_tools.digest',side_effect=lambda name,stop:hashes[name]) as digest:
+            groups=find_duplicates(rows,progress=progress)
+            self.assertEqual(digest.call_count,4)
+        self.assertEqual(groups,[[rows[0],rows[1],rows[3]]])
+        checking=[event for event in events if event[0]=='check']
+        self.assertEqual(checking[0][1:3],(0,5))
+        self.assertEqual(checking[-1][1:3],(5,5))
+        self.assertEqual(checking[2][3],[(1,rows[0]),(1,rows[1])])
+        self.assertEqual(checking[4][3],[(1,rows[3])])
+        stop=threading.Event();events.clear()
+        def cancel_after_match(phase,checked,total,found):
+            progress(phase,checked,total,found)
+            if found:stop.set()
+        with patch('file_tools.digest',side_effect=lambda name,stop:hashes[name]):
+            groups=find_duplicates(rows,stop=stop,progress=cancel_after_match)
+        self.assertEqual(groups,[[rows[0],rows[1]]])
+        self.assertEqual(events[-1][1:3],(2,5))
+        for mode in ('name','size'):
+            events.clear(); identical=[('same',str(i),'',10,'') for i in range(3)]
+            self.assertEqual(find_duplicates(identical,mode,progress=progress),[identical])
+            self.assertEqual(events[-1][1:3],(3,3))
+            self.assertEqual(events[-1][3],[(1,row) for row in identical])
     def test_rename(self):
         with tempfile.TemporaryDirectory() as tmp:
             a=Path(tmp,'old.jpg'); b=Path(tmp,'old.png');a.write_text('a');b.write_text('b')

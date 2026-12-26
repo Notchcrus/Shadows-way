@@ -5,7 +5,7 @@ from urllib.parse import urlsplit, quote
 from pathlib import Path
 import os
 
-VERSION = '1.2.1'
+VERSION = '1.2.2'
 OFFICIAL_REPOSITORY = 'Notchcrus/Shadows-way'  # Official public release source.
 COLUMN_KEYS = ('name','path','created','size','modified','extension_col','relative_col')
 DEFAULT_COLUMNS = {'order':list(range(7)), 'hidden':[5,6], 'widths':[215,335,180,155,180,110,300]}
@@ -62,8 +62,18 @@ def parse_release(data,repo,current=VERSION):
         raise ValueError('Invalid stable release')
     tag=data.get('tag_name','')
     remote=version_tuple(tag)
+    base=f'https://github.com/{repo}/releases/download/{quote(tag,safe="")}/'
+    names=('SHA256SUMS.txt',f'Shadows_way_{tag.lstrip("vV")}_Setup.exe',f'Shadows_way_{tag.lstrip("vV")}_Portable.zip')
+    assets={}
+    for asset in data.get('assets') or []:
+        if not isinstance(asset,dict):continue
+        name=asset.get('name')
+        size=asset.get('size')
+        # Derive the URL ourselves; GitHub owner/repository names ignore case.
+        if name in names and type(size) is int and size>0:
+            assets[name]={'url':base+name,'size':size}
     return {'newer':remote>version_tuple(current),'tag':tag,'url':f'https://github.com/{repo}/releases/tag/{quote(tag,safe="")}',
-            'notes':str(data.get('body') or '')[:5000]}
+            'notes':str(data.get('body') or '')[:5000],'repo':repo,'assets':assets}
 
 def check_release(repo,opener=urllib.request.urlopen):
     repo=normalize_repo(repo)

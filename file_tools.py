@@ -104,25 +104,51 @@ def compare_folders(a,b,by_name=False,hash_content=False,stop=None,error=lambda 
         results.append((key,status,'\n'.join(r[1] for r in x),'\n'.join(r[1] for r in y)))
     return results
 
-def find_duplicates(rows,mode='content',stop=None,error=lambda e:None):
+def find_duplicates(rows,mode='content',stop=None,error=lambda e:None,progress=None):
     """Group names, sizes, or SHA-256 content. Content mode hashes only equal-size candidates."""
     groups=defaultdict(list)
+    total=len(rows) if hasattr(rows,'__len__') else None
+    prepared=0
+    if progress:progress('prepare',prepared,total,())
     for row in rows:
         if canceled(stop):return []
         groups[row[0].casefold() if mode=='name' else row[3]].append(row)
+        prepared+=1
+        if progress:progress('prepare',prepared,total,())
+    total=prepared
     result=[]
+    checked=0
+    if progress:progress('check',checked,total,())
     for candidates in groups.values():
         if canceled(stop):break
-        if len(candidates)<2:continue
-        if mode!='content':result.append(candidates); continue
+        if len(candidates)<2:
+            checked+=len(candidates)
+            if progress:progress('check',checked,total,())
+            continue
+        if mode!='content':
+            result.append(candidates)
+            checked+=len(candidates)
+            if progress:progress('check',checked,total,[(len(result),row) for row in candidates])
+            continue
         hashes=defaultdict(list)
+        group_numbers={}
         for row in candidates:
             if canceled(stop):break
+            new_rows=[]
             try:
                 h=digest(row[1],stop)
-                if h is not None:hashes[h].append(row)
+                if h is None:break
+                group=hashes[h]
+                group.append(row)
+                if len(group)==2:
+                    result.append(group)
+                    group_numbers[h]=len(result)
+                    new_rows=[(group_numbers[h],item) for item in group]
+                elif len(group)>2:
+                    new_rows=[(group_numbers[h],row)]
             except OSError as exc:error(str(exc))
-        result.extend(g for g in hashes.values() if len(g)>1)
+            checked+=1
+            if progress:progress('check',checked,total,new_rows)
     return result
 
 def valid_filename(name):

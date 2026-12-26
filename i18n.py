@@ -11,8 +11,8 @@ class Translator:
     def __init__(self, language='ru'):
         self.language = language if language in LANGUAGES else 'ru'
         self.messages = json.loads((BASE/'languages'/f'{self.language}.json').read_text(encoding='utf-8'))
-    def __call__(self, key, **kwargs):
-        return self.messages[key].format(**kwargs)
+    def __call__(self, message_key, **kwargs):
+        return self.messages[message_key].format(**kwargs)
     def category(self, key):
         return self(key) if key in CAT_KEYS else key
     def size_header(self, unit):

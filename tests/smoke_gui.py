@@ -8,9 +8,14 @@ app=QtWidgets.QApplication([]); app.setStyle('Fusion'); app.setQuitOnLastWindowC
 with tempfile.TemporaryDirectory() as temp:
     from pathlib import Path
     settings.PATH=Path(temp)/'cfg.json'; root=Path(temp)/'data'; root.mkdir(); (root/'A.JPG').touch(); (root/'without_extension').touch()
+    # The offscreen test must not compete with shortcuts registered by other apps.
+    cfg=settings.fresh(); cfg['hotkeys']={key:'' for key in cfg['hotkeys']}; settings.save(cfg)
     with (root/'A.JPG').open('wb') as f: f.truncate(2000000)
     with (root/'without_extension').open('wb') as f: f.truncate(10000000)
     w=Window(); w.show(); app.processEvents()
+    # Keep preference tests isolated from the real Windows registry.
+    w.apply_autostart=lambda enabled:None
+    w.apply_context=lambda cfg:None
     assert w.cfg['update_repo']=='Notchcrus/Shadows-way'
     assert not w.windowIcon().isNull() and not app.windowIcon().isNull()
     assert not w.tray.icon().isNull()
@@ -134,6 +139,14 @@ with tempfile.TemporaryDirectory() as temp:
     end=time.monotonic()+5
     while w.active and time.monotonic()<end: app.processEvents();time.sleep(.015)
     assert len(w.model.rows)==2
+    # Duplicate result display uses the same units as the main table, while exports use exact bytes.
+    from tools_ui import ResultModel
+    for unit,expected in [('bytes',2000000),('kb','2000,00'),('mb','2,00'),('gb','<0,01')]:
+        model=ResultModel([w.t('size')],[(2000000,)],size_column=0,size_unit=unit,translator=w.t)
+        assert model.headerData(0,QtCore.Qt.Horizontal)==w.t.size_header(unit)
+        assert model.index(0,0).data()==expected
+        assert model.index(0,0).data(QtCore.Qt.UserRole)==2000000
+        assert model.headers==[w.t('size')] and model.rows==[(2000000,)]
     def run_results(key,expected,prepare=lambda d:None):
         verified=[]
         def start():
@@ -142,6 +155,20 @@ with tempfile.TemporaryDirectory() as temp:
             def check():
                 table=d.findChild(QtWidgets.QTableView)
                 if table.model().rowCount()==expected:
+                    if key=='duplicates':
+                        assert not table.wordWrap()
+                        assert table.textElideMode()==QtCore.Qt.ElideMiddle
+                        assert table.model().headerData(3,QtCore.Qt.Horizontal)==w.t('size_mb')
+                        assert table.model().index(0,3).data()=='2,00'
+                        assert table.model().index(0,3).data(QtCore.Qt.UserRole)==2000000
+                        assert table.model().headers[3]==w.t('size')
+                        path=table.model().index(0,2)
+                        original=path.data(QtCore.Qt.DisplayRole)
+                        for width in (90,320,580):
+                            table.setColumnWidth(2,width); app.processEvents()
+                            assert table.columnWidth(2)==width
+                            assert path.data(QtCore.Qt.DisplayRole)==original
+                            assert path.data(QtCore.Qt.ToolTipRole)==original
                     verified.append(True);d.reject()
                 elif time.monotonic()>deadline:d.reject()
                 else:QtCore.QTimer.singleShot(30,check)
@@ -149,6 +176,33 @@ with tempfile.TemporaryDirectory() as temp:
         QtCore.QTimer.singleShot(100,start)
         return verified
     verified=run_results('duplicates',2);w.duplicate_dialog();assert verified
+    # Duplicate progress and confirmed rows are visible while later files are still hashing.
+    from unittest.mock import patch
+    live_rows=[(name,name,'',10,'') for name in ('a','b','c','d')]
+    live_seen=[];live_completed=[]
+    def slow_digest(path,stop):
+        if path=='c':time.sleep(.4)
+        return 'first' if path in ('a','b') else 'second'
+    def start_live():
+        d=app.activeModalWidget();clicked(d,'duplicates');deadline=time.monotonic()+5
+        def check_live():
+            table=d.findChild(QtWidgets.QTableView);bar=d.findChild(QtWidgets.QProgressBar,'duplicateProgress')
+            status=d.findChild(QtWidgets.QLabel,'duplicateStatus');go=next(b for b in d.findChildren(QtWidgets.QPushButton) if b.text()==w.t('duplicates'))
+            if table.model().rowCount()==2 and not go.isEnabled() and bar.value()==2:
+                assert bar.maximum()==4 and bar.value()==2
+                assert status.text()==w.t('duplicates_progress',checked=2,total=4,found=2,errors=0)
+                assert table.model().headerData(3,QtCore.Qt.Horizontal)==w.t('size_mb')
+                assert table.model().index(0,3).data()=='<0,01'
+                live_seen.append(True)
+            if go.isEnabled():
+                assert table.model().rowCount()==4 and bar.value()==4
+                live_completed.append(True);d.reject()
+            elif time.monotonic()>deadline:d.reject()
+            else:QtCore.QTimer.singleShot(30,check_live)
+        QtCore.QTimer.singleShot(30,check_live)
+    with patch.object(w,'rows_in_order',return_value=live_rows),patch('file_tools.digest',side_effect=slow_digest):
+        QtCore.QTimer.singleShot(50,start_live);w.duplicate_dialog()
+    assert live_seen and live_completed
     verified=run_results('compare',3,lambda d:d.findChild(QtWidgets.QLineEdit,'compare_b').setText(str(root)));w.compare_dialog();assert verified
     w.table.selectRow(0)
     original=w.rows_in_order(True)[0][1]
@@ -213,5 +267,46 @@ with tempfile.TemporaryDirectory() as temp:
     def set_repo():
         d=app.activeModalWidget();d.findChild(QtWidgets.QLineEdit,'updateRepo').setText('https://github.com/Test/Repo');clicked(d,'save')
     QtCore.QTimer.singleShot(100,set_repo);w.preferences();assert w.cfg['update_repo']=='Test/Repo'
+    # The Updates tab checks the entered repository while Settings remains open.
+    checked_repos=[]; settings_check_completed=[]
+    def no_new_release(repo):
+        checked_repos.append(repo);return {'newer':False}
+    def check_from_settings():
+        d=app.activeModalWidget();d.findChild(QtWidgets.QLineEdit,'updateRepo').setText('https://github.com/Example/Repo')
+        tabs=d.findChild(QtWidgets.QTabWidget);tabs.setCurrentIndex(next(i for i in range(tabs.count()) if tabs.tabText(i)==w.t('updates')))
+        check=d.findChild(QtWidgets.QPushButton,'checkUpdatesButton');check.click()
+        assert not check.isEnabled()
+        deadline=time.monotonic()+5
+        def await_result():
+            modal=app.activeModalWidget()
+            if isinstance(modal,QtWidgets.QMessageBox):
+                assert modal.parentWidget() is d and check.isEnabled()
+                assert modal.text()==w.t('up_to_date',version=__import__('features12').VERSION)
+                settings_check_completed.append(True);clicked(modal,'ok');clicked(d,'cancel')
+            elif time.monotonic()>deadline:d.reject()
+            else:QtCore.QTimer.singleShot(30,await_result)
+        QtCore.QTimer.singleShot(30,await_result)
+    with patch('main.check_release',side_effect=no_new_release):
+        QtCore.QTimer.singleShot(50,check_from_settings);w.preferences()
+    assert checked_repos==['Example/Repo'] and settings_check_completed and w.cfg['update_repo']=='Test/Repo'
+    # Update notification downloads the selected package within the program.
+    from unittest.mock import patch
+    downloaded=Path(temp)/'Shadows_way_1.3_Portable.zip'; downloaded.write_bytes(b'test package')
+    calls=[]; completed=[]
+    def mock_download(result,portable,destination,progress,cancel):
+        calls.append((result['tag'],portable)); progress(1,2); progress(2,2); return downloaded
+    def click_update():
+        clicked(app.activeModalWidget(),'download_update')
+    def close_download():
+        modal=app.activeModalWidget()
+        if isinstance(modal,QtWidgets.QMessageBox) and str(downloaded) in modal.text():
+            completed.append(True); clicked(modal,'close')
+        elif time.monotonic()<end: QtCore.QTimer.singleShot(30,close_download)
+    with patch('main.download_release',mock_download):
+        w.update_queue.put((w.cfg['update_repo'],False,{'newer':True,'tag':'v1.3','notes':'Test release'},None))
+        QtCore.QTimer.singleShot(50,click_update); w.poll_update()
+        end=time.monotonic()+5; QtCore.QTimer.singleShot(30,close_download)
+        while not completed and time.monotonic()<end:app.processEvents();time.sleep(.015)
+        assert calls==[('v1.3',True)] and completed and not w.update_busy
     w.cleanup(); w.hide(); app.processEvents()
 print('PySide6 GUI smoke test passed')

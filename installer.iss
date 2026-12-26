@@ -1,6 +1,6 @@
 ﻿; Inno Setup 6.3+ (Unicode). Build the Windows x64 executable first.
 #ifndef AppVersion
-#define AppVersion "1.2.1"
+#define AppVersion "1.2.2"
 #endif
 #ifndef RequiredVCMajor
 #error "Required VC runtime version is missing. Build using build_installer.py."

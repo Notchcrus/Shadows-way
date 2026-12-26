@@ -1,5 +1,5 @@
 """Compile Setup.exe on Windows using an installed Inno Setup 6.3+ compiler."""
-import os,sys,shutil,subprocess,json
+import os,sys,shutil,subprocess,json,re
 from pathlib import Path
 from features12 import VERSION
 BASE=Path(__file__).resolve().parent
@@ -26,8 +26,17 @@ def main():
     try:
         env=dict(os.environ,SW_RELEASE_ISCC=str(compiler))
         result=subprocess.run(['powershell.exe','-NoProfile','-Command','(Get-Item -LiteralPath $env:SW_RELEASE_ISCC).VersionInfo.ProductVersion'],env=env,capture_output=True,text=True,check=True,timeout=20)
-        version=result.stdout.strip() or version
+        reported=result.stdout.strip()
+        if reported and reported!='0.0.0.0':version=reported
     except (OSError,subprocess.SubprocessError):pass
+    if version=='See ISCC compiler log':
+        # Some official ISCC binaries have a zeroed PE version resource.
+        probe='[Setup]\nAppName=Version probe\nAppVersion=1\nDefaultDirName={tmp}\\VersionProbe\nUninstallable=no\nOutputDir=.\n'
+        try:
+            result=subprocess.run([str(compiler),'/O-','-'],input=probe,cwd=BASE,capture_output=True,text=True,timeout=20)
+            match=re.search(r'Compiler engine version: Inno Setup ([\d.]+)',result.stdout)
+            if match:version=match.group(1)
+        except (OSError,subprocess.SubprocessError):pass
     record['installer_compiler']={'version':version,'sha256':digest(compiler),'license_file_copied':bool(license_file)}
     info.write_text(json.dumps(record,ensure_ascii=False,indent=2),encoding='utf-8')
     from external_runtime import validate_version
