@@ -47,16 +47,34 @@ with tempfile.TemporaryDirectory() as temp:
         dialog=app.activeModalWidget()
         dialog.findChild(QtWidgets.QComboBox,'themeCombo').setCurrentIndex(index)
         next(b for b in dialog.findChildren(QtWidgets.QPushButton) if b.text()==w.t('save')).click()
+    def verify_theme(dark):
+        # Qt can deliver ApplicationPaletteChange after setPalette() returns.
+        # Pump events while waiting, and fail with actual colors on timeout.
+        deadline=time.monotonic()+1.5
+        while True:
+            app.processEvents()
+            colors={name:obj.palette().color(QtGui.QPalette.Base)
+                    for name,obj in [('app',app),('table',w.table),('viewport',w.table.viewport())]}
+            if all((c.lightness()<128 if dark else c.lightness()>128) for c in colors.values()):
+                return
+            if time.monotonic()>=deadline:
+                actual={name:c.name() for name,c in colors.items()}
+                raise AssertionError(f"theme={w.cfg['theme']}, expected dark={dark}, Base={actual}")
+            QtTest.QTest.qWait(15)
+
     for choice,system,expected in [(1,True,False),(2,False,True),(0,True,True)]:
         w.system_dark=lambda:system
         QtCore.QTimer.singleShot(50,lambda:choose_theme(choice))
         w.preferences(); app.processEvents()
         assert settings.load()['theme']==['system','light','dark'][choice]
-        assert (w.table.palette().color(QtGui.QPalette.Base).lightness()<128)==expected
+        verify_theme(expected)
         assert len(w.model.rows)==2
     w.system_dark=lambda:False
     w.apply_theme()
-    assert w.table.palette().color(QtGui.QPalette.Base).lightness()>128
+    verify_theme(False)
+    w.system_dark=lambda:True
+    w.apply_theme()
+    verify_theme(True)
     del w.system_dark
     w.apply_theme()
     # Change the real settings dialog and verify existing results, numeric sorting, and persistence.
